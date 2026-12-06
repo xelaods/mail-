@@ -32,7 +32,7 @@ function viewTitle(view: View, accounts: Account[], mailboxName?: string): strin
   return {
     inbox: "受信",
     unread: "未読",
-    codes: "コード",
+    codes: "認証",
     parcels: "荷物",
     flagged: "スター付き",
     attachments: "添付ファイル",
@@ -66,9 +66,10 @@ export function MessageList() {
 
   useEffect(() => setUnreadOnly(false), [view]);
 
+  const authenticationOnly = view.kind === "unified" && view.role === "codes";
   const items = useMemo(
-    () => messages.filter((m) => !hidden.has(m.id) && (!unreadOnly || !m.seen || m.id === selectedId)),
-    [messages, hidden, unreadOnly, selectedId],
+    () => messages.filter((m) => (!authenticationOnly || m.otpCode || m.otpLink) && !hidden.has(m.id) && (!unreadOnly || !m.seen || m.id === selectedId)),
+    [messages, hidden, unreadOnly, selectedId, authenticationOnly],
   );
   const parentRef = useRef<HTMLDivElement>(null);
   const compact = settings.density === "compact";

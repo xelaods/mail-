@@ -139,7 +139,7 @@ export function Sidebar() {
         <div className="space-y-px">
           {item("u:inbox:", { kind: "unified", role: "inbox" }, "すべての受信", <Inbox />, inboxUnread)}
           {item("u:unread:", { kind: "unified", role: "unread" }, "未読", <Mail />)}
-          {item("u:codes:", { kind: "unified", role: "codes" }, "コード", <KeyRound />)}
+          {item("u:codes:", { kind: "unified", role: "codes" }, "認証", <KeyRound />)}
           {item("u:parcels:", { kind: "unified", role: "parcels" }, "荷物", <Package />)}
           {item("u:flagged:", { kind: "unified", role: "flagged" }, "スター付き", <Star />)}
           {item("u:attachments:", { kind: "unified", role: "attachments" }, "添付ファイルあり", <Paperclip />)}

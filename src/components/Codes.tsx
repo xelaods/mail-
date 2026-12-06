@@ -113,7 +113,7 @@ export function CodeButton({
   );
 }
 
-/** 「コード」ビュー：確認コード・認証リンクの届いたメールを、コードを大きく並べて表示 */
+/** 「認証」ビュー：確認コード・認証リンクの届いたメールを、コードを大きく並べて表示 */
 export function CodesList({ items }: { items: MessageSummary[] }) {
   const select = useStore((s) => s.select);
   const selectedId = useStore((s) => s.selectedId);
@@ -125,7 +125,7 @@ export function CodesList({ items }: { items: MessageSummary[] }) {
         <div className="grid size-14 place-items-center rounded-full bg-pill text-fg-3">
           <KeyRound className="size-6" />
         </div>
-        <p className="mt-4 text-[15px] font-medium text-fg-3">確認コードはまだありません</p>
+        <p className="mt-4 text-[15px] font-medium text-fg-3">認証メールはまだありません</p>
         <p className="mt-1 text-[12.5px] leading-relaxed text-fg-4">
           認証コードや確認リンクのメールが届くと、ここにまとまります
         </p>

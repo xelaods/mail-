@@ -167,6 +167,23 @@ impl Db {
                 }
             }
         }
+        let tx = conn.unchecked_transaction()?;
+        if tx.execute("INSERT OR IGNORE INTO settings(key,value) VALUES ('auth_filter_v2','1')", [])? > 0 {
+            let mut last_id = 0i64;
+            loop {
+                let mut stmt = tx.prepare("SELECT id, subject, text_body, html_body FROM messages
+                    WHERE id > ?1 AND (otp_code <> '' OR otp_link <> '') ORDER BY id LIMIT 16")?;
+                let rows = stmt.query_map([last_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                if rows.is_empty() { break; }
+                for (id, subject, body, html) in rows {
+                    let found = crate::codes::detect(&subject, &body, &html);
+                    tx.execute("UPDATE messages SET otp_code=?2, otp_link=?3 WHERE id=?1", params![id, found.code, found.link])?;
+                    last_id = id;
+                }
+            }
+        }
+        tx.commit()?;
         let has_parcel: bool = conn
             .prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='parcel_number'")?
             .exists([])?;
@@ -768,7 +785,7 @@ impl Db {
             args.push(q.account_id.clone().unwrap_or_default().into());
             where_.push("m.mailbox = ?".into());
             args.push(q.path.clone().unwrap_or_default().into());
-        } else if search.is_some() {
+        } else if search.is_some() && q.role.as_deref() != Some("codes") {
             where_.push(format!("COALESCE({role_of},'custom') NOT IN ('trash','junk')"));
         } else {
             match q.role.as_deref().unwrap_or("inbox") {
