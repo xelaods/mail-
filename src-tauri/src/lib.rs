@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod desktop;
 mod codes;
 mod db;
 mod engine;
@@ -262,12 +264,19 @@ async fn set_trusted(state: State<'_, AppState>, addr: String, value: bool) -> R
 pub fn run() {
     let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+        if !args.iter().any(|arg| arg == "--background") { desktop::show(app); }
+    })).plugin(tauri_plugin_autostart::Builder::new().arg("--background").build());
+    builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
+            #[cfg(windows)]
+            desktop::install(app)?;
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db = Arc::new(db::Db::open(&dir.join("fumi.db"))?);

@@ -1,0 +1,13 @@
+{
+  "identifier": "windows-startup",
+  "description": "Manage Fumi startup from the main window",
+  "platforms": [
+    "windows"
+  ],
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "autostart:default"
+  ]
+}

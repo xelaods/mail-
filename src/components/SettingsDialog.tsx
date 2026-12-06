@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, RefreshCw } from "lucide-react";
 import { useStore } from "../lib/store";
@@ -58,6 +59,28 @@ function SettingRow({ title, desc, children }: { title: string; desc?: string; c
   );
 }
 
+function StartupSetting() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    invoke<boolean>("plugin:autostart|is_enabled").then(setEnabled).catch(e => setError(String(e)));
+  }, []);
+  async function change(value: boolean) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await invoke(value ? "plugin:autostart|enable" : "plugin:autostart|disable");
+      setEnabled(value);
+      setError("");
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
+  return <SettingRow title="Windows サインイン時に起動" desc={error || "通知領域で Fumi を起動します"}>
+    {enabled !== null && <fieldset disabled={busy}><Switch label="Windows サインイン時に起動" checked={enabled} onChange={change} /></fieldset>}
+  </SettingRow>;
+}
+
 function General() {
   const settings = useStore((s) => s.settings);
   const update = useStore((s) => s.updateSettings);
@@ -116,6 +139,7 @@ function General() {
       <SettingRow title="届いた確認コードを自動でコピー" desc="認証コードのメールが届いたら、コードをクリップボードに入れて通知します">
         <Switch label="届いた確認コードを自動でコピー" checked={settings.autoCopyCodes} onChange={(v) => update({ autoCopyCodes: v })} />
       </SettingRow>
+      {isTauri() && /Windows/i.test(navigator.userAgent) && <StartupSetting />}
       <SettingRow title="新着メールを通知" desc="Windows の通知センターに表示します">
         <Switch label="新着メールを通知" checked={settings.notifications} onChange={(v) => update({ notifications: v })} />
       </SettingRow>

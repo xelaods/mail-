@@ -3,29 +3,18 @@
 //! 誤検出（注文番号や電話番号をコードと思い込む）を避けるため、
 //! 「コード」を示す言葉のすぐ近くにある数字・英数字だけを拾う。
 
-/// 件名・本文のどこかに含まれていれば「認証系のメール」とみなす言葉
-const CONTEXT_WORDS: &[&str] = &[
-    "確認コード", "認証コード", "認証番号", "確認番号", "ワンタイム", "セキュリティコード", "セキュリティ コード",
-    "ログインコード", "サインインコード", "検証コード", "承認コード", "パスコード", "暗証番号", "コード",
-    "verification code", "verify", "one-time", "one time", "otp", "passcode", "security code", "login code",
-    "sign-in code", "sign in code", "authentication code", "confirmation code", "your code", "code is", "pin",
-    "enter this code", "enter the code", "enter the following code", "use this code", "use the code", "コードを入力",
+const CODE_LABELS: &[&str] = &[
+    "認証コード", "確認コード", "ログインコード", "サインインコード", "ワンタイムパスワード",
+    "ワンタイムコード", "セキュリティコード", "verification code", "authentication code",
+    "one-time password", "one-time code", "security code", "login code", "sign-in code",
+    "enter this code to sign in",
 ];
 
-/// コードのすぐ前に来る言葉（この直後〜数十文字以内のトークンを最優先で拾う）
-const LEAD_WORDS: &[&str] = &[
-    "確認コード", "認証コード", "認証番号", "確認番号", "ワンタイムパスワード", "ワンタイム", "セキュリティコード",
-    "セキュリティ コード", "ログインコード", "サインインコード", "検証コード", "承認コード", "パスコード", "コード",
-    "verification code", "one-time code", "one time code", "one-time password", "otp", "passcode", "security code",
-    "login code", "sign-in code", "authentication code", "confirmation code", "your code", "code is", "code:",
-    "pin", "enter this code", "enter the code", "enter the following code", "use this code", "use the code",
-];
-
-/// 認証リンクのテキスト・URL に含まれる言葉
-const LINK_WORDS: &[&str] = &[
-    "verify", "verification", "confirm", "activate", "activation", "magic", "login", "log in", "sign in", "signin",
-    "sign-in", "auth", "validate", "reset", "認証", "確認", "有効化", "ログイン", "サインイン", "本登録", "登録を完了",
-    "パスワードの再設定", "パスワードを再設定",
+const LINK_CONTEXT: &[&str] = &[
+    "メールアドレスを確認", "メールアドレスの確認", "メールアドレスを認証", "認証リンク",
+    "ログインリンク", "サインインリンク", "パスワードを再設定", "パスワードの再設定",
+    "verify your email", "verify your account", "confirm your email", "reset your password",
+    "password reset", "magic link", "sign-in link", "sign in link", "login link",
 ];
 
 /// リンクから外すもの（配信停止・ヘルプなど）
@@ -40,9 +29,6 @@ pub struct Found {
     pub link: String,
 }
 
-fn has_context(lower: &str) -> bool {
-    CONTEXT_WORDS.iter().any(|w| lower.contains(w))
-}
 
 /// 全角数字・全角英字を半角に
 fn to_halfwidth(s: &str) -> String {
@@ -120,45 +106,31 @@ fn tokens(s: &str) -> Vec<(usize, String)> {
 
 pub fn find_code(subject: &str, body: &str) -> Option<String> {
     let text = to_halfwidth(&format!("{subject}\n{body}"));
-    let lower = text.to_lowercase();
-    if !has_context(&lower) {
-        return None;
-    }
-    // 1) 「◯◯コード」の直後 60 文字以内にあるもの
-    let mut best: Option<(usize, String)> = None;
-    for w in LEAD_WORDS {
-        let mut from = 0;
-        while let Some(pos) = lower[from..].find(w) {
-            let at = from + pos + w.len();
-            let window_end = lower
-                .char_indices()
-                .map(|(i, _)| i)
-                .find(|i| *i >= at && text[at..*i].chars().count() >= 60)
-                .unwrap_or(text.len());
-            let window = &text[at..window_end];
-            if let Some((off, tok)) = tokens(window).into_iter().find(|(_, t)| looks_like_code(t)) {
-                let dist = off;
-                if best.as_ref().is_none_or(|(d, _)| dist < *d) {
-                    best = Some((dist, tok));
+    let lower = text.to_ascii_lowercase();
+    for label in CODE_LABELS {
+        for (pos, _) in lower.match_indices(label) {
+            let tail = &text[pos + label.len()..];
+            let head = &text[..pos];
+            if let Some((offset, token)) = tokens(tail.trim_start()).into_iter().next() {
+                // Only accept a value connected directly to the label.
+                let gap = tail.trim_start()[..offset].trim();
+                if matches!(gap, "" | ":" | "は" | "は:" | "は：") && looks_like_code(&token) {
+                    return Some(token.replace(' ', ""));
                 }
             }
-            from = at;
-        }
-    }
-    if let Some((_, tok)) = best {
-        return Some(tok.replace(' ', ""));
-    }
-    // 2) 件名だけで判断できる場合（「123456 is your code」など）
-    let subj = to_halfwidth(subject);
-    let mut subj_codes = tokens(&subj).into_iter().map(|(_, t)| t).filter(|t| looks_like_code(t));
-    if let (Some(c), None) = (subj_codes.next(), subj_codes.next()) {
-        return Some(c.replace(' ', ""));
-    }
-    // 3) 本文の中で、行全体がコードだけ（大きく表示されているもの）
-    for line in body.lines() {
-        let t = to_halfwidth(line.trim());
-        if !t.is_empty() && looks_like_code(&t) && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ' ') {
-            return Some(t.replace(' ', ""));
+            let tail = tail.trim_start();
+            if tail.to_ascii_lowercase().starts_with("is") {
+                let rest = tail[2..].trim_start_matches(|c: char| c == ':' || c.is_whitespace());
+                if let Some((0, token)) = tokens(rest).into_iter().next() {
+                    if looks_like_code(&token) { return Some(token.replace(' ', "")); }
+                }
+            }
+            if let Some((start, token)) = tokens(head).into_iter().filter(|(_, t)| looks_like_code(t)).last() {
+                let gap = head[start + token.len()..].trim().to_ascii_lowercase();
+                if matches!(gap.as_str(), "is your" | "is your google" | "があなたの") {
+                    return Some(token.replace(' ', ""));
+                }
+            }
         }
     }
     None
@@ -172,7 +144,7 @@ pub fn anchors_public(html: &str) -> Vec<(String, String)> {
 /// HTML の a 要素（href と表示文字）を拾う簡易パーサ
 fn anchors(html: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let lower = html.to_lowercase();
+    let lower = html.to_ascii_lowercase();
     let mut from = 0;
     while let Some(p) = lower[from..].find("<a ") {
         let start = from + p;
@@ -181,9 +153,9 @@ fn anchors(html: &str) -> Vec<(String, String)> {
         let end = lower[start..].find("</a>").map(|e| start + e).unwrap_or(start + gt + 1);
         let inner_raw = &html[(start + gt + 1).min(end)..end];
         let inner = mail_parser::decoders::html::html_to_text(inner_raw);
-        if let Some(h) = tag.to_lowercase().find("href=") {
+        if let Some(h) = tag.to_ascii_lowercase().find("href=") {
             let rest = &tag[h + 5..];
-            let quote = rest.chars().next().unwrap_or('"');
+            let Some(quote) = rest.chars().next() else { from = end.max(start + 3); continue };
             let href = if quote == '"' || quote == '\'' {
                 rest[1..].split(quote).next().unwrap_or("")
             } else {
@@ -197,53 +169,24 @@ fn anchors(html: &str) -> Vec<(String, String)> {
 }
 
 pub fn find_link(subject: &str, text: &str, html: &str) -> Option<String> {
-    let ctx = format!("{subject}\n{text}").to_lowercase();
-    let auth_mail = LINK_WORDS.iter().any(|w| ctx.contains(w));
-    if !auth_mail {
-        return None;
-    }
-    let score = |href: &str, label: &str| -> i32 {
-        let h = href.to_lowercase();
-        let l = label.to_lowercase();
-        if !(h.starts_with("https://") || h.starts_with("http://")) {
-            return -1;
-        }
-        if LINK_EXCLUDE.iter().any(|x| h.contains(x) || l.contains(x)) {
-            return -1;
-        }
-        let mut s = 0;
-        for w in LINK_WORDS {
-            if l.contains(w) {
-                s += 3;
-            }
-            if h.contains(w) {
-                s += 2;
-            }
-        }
-        if h.contains("token=") || h.contains("code=") || h.contains("key=") {
-            s += 2;
-        }
-        s
+    let context = format!("{subject}\n{text}").to_ascii_lowercase();
+    let explicit = |s: &str| LINK_CONTEXT.iter().any(|word| s.contains(word));
+    let valid = |href: &str, label: &str| {
+        let Ok(url) = tauri::Url::parse(href) else { return false };
+        let path = url.path().to_ascii_lowercase();
+        let action = path.split('/').any(|part| matches!(part,
+            "verify" | "verify-email" | "email-verification" | "confirm-email" |
+            "magic-link" | "magic" | "login" | "signin" | "sign-in" | "reset-password" | "reset"));
+        url.scheme() == "https" && action && (explicit(&context) || explicit(&label.to_ascii_lowercase()))
+            && !LINK_EXCLUDE.iter().any(|word| href.to_ascii_lowercase().contains(word))
+            && url.query_pairs().any(|(key, val)| matches!(key.as_ref(),
+                "token" | "code" | "oobCode" | "ticket" | "verification_token" | "reset_token") && !val.trim().is_empty())
     };
-    let mut best: Option<(i32, String)> = None;
     for (href, label) in anchors(html) {
-        let s = score(&href, &label);
-        if s >= 3 && best.as_ref().is_none_or(|(b, _)| s > *b) {
-            best = Some((s, href));
-        }
+        if valid(&href, &label) { return Some(href); }
     }
-    if best.is_none() {
-        for word in text.split_whitespace() {
-            let w = word.trim_matches(|c: char| "<>()「」\"'".contains(c));
-            if w.starts_with("http") {
-                let s = score(w, "");
-                if s >= 2 && best.as_ref().is_none_or(|(b, _)| s > *b) {
-                    best = Some((s, w.to_string()));
-                }
-            }
-        }
-    }
-    best.map(|(_, h)| h)
+    text.split_whitespace().map(|w| w.trim_matches(|c: char| "<>()「」\"'".contains(c)))
+        .find(|w| valid(w, "")).map(str::to_owned)
 }
 
 pub fn detect(subject: &str, text: &str, html: &str) -> Found {
@@ -283,6 +226,15 @@ mod tests {
         // 注文番号や金額はコードとして拾わない
         assert_eq!(find_code("ご注文ありがとうございます", "注文番号 2026-1028-0412\n合計 ¥6,260"), None);
         assert_eq!(find_code("来週の打ち合わせ", "2026年11月4日 15:00 から会議室 301 で"), None);
+    }
+
+    #[test]
+    fn excludes_unrelated_messages() {
+        assert_eq!(find_code("クーポンコード：482913", ""), None);
+        assert_eq!(find_code("Shipping 482913", "Your order is ready"), None);
+        assert_eq!(find_code("認証コードについて", "注文番号 482913"), None);
+        assert_eq!(find_link("ご注文内容の確認", "注文の確認はこちら", r#"<a href="https://example.com/order?token=abcd">確認する</a>"#), None);
+        assert_eq!(find_link("ログインリンク", "https://example.com/login", ""), None);
     }
 
     #[test]
